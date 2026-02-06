@@ -1571,9 +1571,9 @@ module cobalt_types
           id_dmsos              = -1, &
           id_irr_aclm_sfc_dayint= -1, &
           id_irr_sfc_dms        = -1, &
-          id_chl_dmsp           = -1, &
+          id_chl_dmsp           = -1!, &
           ! FEISTY ( BRZENSKI )
-          id_Pop_btm            = -1
+          ! id_Pop_btm            = -1
 
 !==============================================================================================================
   end type generic_COBALT_type

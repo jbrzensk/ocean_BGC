@@ -17,7 +17,7 @@
 
 module generic_FEISTY
 
-    use field_manager_mod,  only: fm_string_len, fm_path_name_len, fm_field_name_len
+    use field_manager_mod,  only: fm_string_len, fm_path_name_len! OLD FMS, fm_field_name_len
     use mpp_mod,            only: input_nml_file, mpp_error, stdlog, NOTE, WARNING, FATAL, stdout, mpp_chksum
     use time_manager_mod,   only: time_type, day_of_year
     use g_tracer_utils,     only: g_tracer_type, g_tracer_start_param_list, g_tracer_end_param_list
@@ -30,7 +30,7 @@ module generic_FEISTY
     use fms_mod,            only: check_nml_error
 
     use fm_util_mod,        only: fm_util_start_namelist, fm_util_end_namelist
-    use fms_mod,            only: open_namelist_file, close_file
+    ! use fms_mod,            only: open_namelist_file, close_file
 
 implicit none; private  
 
@@ -42,6 +42,7 @@ character(len=fm_string_len), parameter :: package_name   = 'generic_feisty'
 
 ! public might not be necessary as everything will be called inside Generic Cobalt,
 ! consider using "use generic_FEISTY" in generic_COBALT.F90: 
+public do_generic_FEISTY
 public generic_FEISTY_register
 public generic_FEISTY_init
 public generic_FEISTY_register_diag
@@ -53,15 +54,20 @@ public generic_FEISTY_benthic_update_from_source
 public generic_FEISTY_end
 public generic_FEISTY_update_pointer
 public generic_FEISTY_send_diagnostic_data
+public as_param_feisty
 
 !#########################################################################################!  
 !                                       FEISTY namelist 
+logical, save :: do_generic_FEISTY = .false.
+!
 logical :: FunctRspons_typeIII = .false.
 logical :: do_print_FEISTY_diagnostic = .false.
 logical :: cutoff = .false.
 real    :: a_enc = 70.0
 real    :: k_fct_tp = 1.0
 real    :: k50 = 1.0
+
+character(len=15), save :: as_param_feisty = 'generic_FEISTY'
 
 namelist /generic_FEISTY_nml/ do_print_FEISTY_diagnostic, FunctRspons_typeIII, cutoff, & 
                               a_enc, k_fct_tp, k50
@@ -184,8 +190,8 @@ end type fish_type
 !-----------------------------------
 type, public :: FEISTY_type
     character(len=fm_string_len)               :: name           = '_'
-    character(len=fm_field_name_len)           :: suffix         = ' '
-    character(len=fm_field_name_len)           :: long_suffix    = ' '
+    !character(len=fm_field_name_len)           :: suffix         = ' '
+    !character(len=fm_field_name_len)           :: long_suffix    = ' '
     character(len=fm_string_len)               :: version
                 
     ! Biomass of the resource: 
@@ -361,6 +367,7 @@ subroutine generic_FEISTY_register(tracer_list)
     integer                                     :: ioun
     integer                                     :: ierr
     integer                                     :: io_status
+    integer                                     :: stdoutunit,stdlogunit
 
     !-----------------------------------------------------------------------
     ! Error: 
@@ -374,13 +381,26 @@ subroutine generic_FEISTY_register(tracer_list)
         '==>Note from ' // trim(mod_name) // '(' // trim(sub_name) // '): '
 
     ! Test adding a namelist override for FEISTY 
-    ioun = open_namelist_file()
-    read  (ioun, generic_FEISTY_nml,iostat=io_status)
+    stdoutunit=stdout();stdlogunit=stdlog()
+
+    read (input_nml_file, nml=generic_FEISTY_nml, iostat=io_status)
     ierr = check_nml_error(io_status,'generic_FEISTY_nml')
-    call close_file (ioun)
+
+    write (stdoutunit,'(/)')
+    write (stdoutunit, generic_FEISTY_nml)
+    write (stdlogunit, generic_FEISTY_nml)
+    
+    ! ioun = open_namelist_file()
+    ! read  (ioun, generic_FEISTY_nml,iostat=io_status)
+    ! ierr = check_nml_error(io_status,'generic_FEISTY_nml')
+    ! call close_file (ioun)
 
     ! Specify all prognostic and diagnostic tracers of this modules.
+    print *, 'Before tracer add'
     call user_add_tracers_FEISTY(tracer_list)
+    print *, 'After tracer add'
+    print *, 'tracer_list Name = ', tracer_list%name
+    print *, 'tracer_list longname = ', tracer_list%longname
 
 end subroutine generic_FEISTY_register
 
@@ -413,7 +433,8 @@ subroutine generic_FEISTY_init(tracer_list)
     character(len=fm_string_len), parameter :: sub_name = 'generic_FEISTY_init'
 
     !Specify and initialize all parameters used by this package
-    call user_add_params_FEISTY
+    ! Done in generic_tracers
+    ! call user_add_params_FEISTY
 
     !Allocate all the private work arrays used by this module.
     call user_allocate_arrays_FEISTY
@@ -1531,6 +1552,10 @@ subroutine user_add_tracers_FEISTY(tracer_list)
     ! if prog = .true. then pass 'field' as argument in the function 
     ! g_tracer_get_values(tracer_list,'name' ,'field', FEISTYt%name, isd, jsd, ntau=tau)
 
+    ! Add params first
+    call user_add_params_FEISTY
+  
+    print *, '<<< User adding FEISTY tracers!! >>>>'
     call g_tracer_add(tracer_list, package_name,&
         name       = 'Sf_B',         &
         longname   = 'Small forage fish biomass',  &

@@ -4468,36 +4468,52 @@ contains
          food1 = hp_ipa_vec(7)*prey_vec(7)
          food2 = hp_ipa_vec(8)*prey_vec(8)
          
+         ! Original vertical code
          ! COBALT-fish predation: (with 0.1* cobalt%imax_hp to keep some non-fish mortality on zooplankton) 
          sw_fac_denom = food1**cobalt%nswitch_hp+food2**cobalt%nswitch_hp
-
          hp_pa_vec(7) = hp_ipa_vec(7)*(food1**cobalt%nswitch_hp / &
-                   (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+                  (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
          hp_pa_vec(8) = hp_ipa_vec(8)*(food2**cobalt%nswitch_hp / &
-                   (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+                  (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
          tot_prey_hp = hp_pa_vec(7)*prey_vec(7) + hp_pa_vec(8)*prey_vec(8)
+         hp_ingest_vec(7) = hp_ingest_vec(7) + cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)* nonFmort *cobalt%imax_hp* &
+                           hp_pa_vec(7)*prey_vec(7)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+                           (cobalt%ki_hp+tot_prey_hp)
+         hp_ingest_vec(8) = hp_ingest_vec(8) + cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)* nonFmort *cobalt%imax_hp* &
+                           hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+                           (cobalt%ki_hp+tot_prey_hp)
+                           
+         ! Code from Remy's newest push
+         ! COBALT-fish predation: (with 0.1* cobalt%imax_hp to keep some non-fish mortality on zooplankton) 
+         ! sw_fac_denom = food1**cobalt%nswitch_hp+food2**cobalt%nswitch_hp
 
-         hp_ingest_vec(7) = cobalt%hp_ingest_nmdz(i,j,k) + nonFmort * cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
-                             hp_pa_vec(7)*prey_vec(7)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
-                             (cobalt%ki_hp+tot_prey_hp)
-         hp_ingest_vec(8) = cobalt%hp_ingest_nlgz(i,j,k) + nonFmort * cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
-                             hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
-                             (cobalt%ki_hp+tot_prey_hp)
+         ! hp_pa_vec(7) = hp_ipa_vec(7)*(food1**cobalt%nswitch_hp / &
+         !           (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         ! hp_pa_vec(8) = hp_ipa_vec(8)*(food2**cobalt%nswitch_hp / &
+         !           (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         ! tot_prey_hp = hp_pa_vec(7)*prey_vec(7) + hp_pa_vec(8)*prey_vec(8)
 
-         food1 = hp_ipa_vec(7)*prey_vec(7)
-         food2 = hp_ipa_vec(8)*prey_vec(8)
-         sw_fac_denom = food1**cobalt%nswitch_hp+food2**cobalt%nswitch_hp
-         hp_pa_vec(7) = hp_ipa_vec(7)*(food1**cobalt%nswitch_hp / &
-                   (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
-         hp_pa_vec(8) = hp_ipa_vec(8)*(food2**cobalt%nswitch_hp / &
-                   (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
-         tot_prey_hp = hp_pa_vec(7)*prey_vec(7) + hp_pa_vec(8)*prey_vec(8)
-         alt_var_1 = cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
-                             hp_pa_vec(7)*prey_vec(7)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
-                             (cobalt%ki_hp+tot_prey_hp)
-         alt_var_2 = cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
-                             hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
-                             (cobalt%ki_hp+tot_prey_hp)
+         ! hp_ingest_vec(7) = cobalt%hp_ingest_nmdz(i,j,k) + nonFmort * cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
+         !                     hp_pa_vec(7)*prey_vec(7)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+         !                     (cobalt%ki_hp+tot_prey_hp)
+         ! hp_ingest_vec(8) = cobalt%hp_ingest_nlgz(i,j,k) + nonFmort * cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
+         !                     hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+         !                     (cobalt%ki_hp+tot_prey_hp)
+
+         ! food1 = hp_ipa_vec(7)*prey_vec(7)
+         ! food2 = hp_ipa_vec(8)*prey_vec(8)
+         ! sw_fac_denom = food1**cobalt%nswitch_hp+food2**cobalt%nswitch_hp
+         ! hp_pa_vec(7) = hp_ipa_vec(7)*(food1**cobalt%nswitch_hp / &
+         !           (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         ! hp_pa_vec(8) = hp_ipa_vec(8)*(food2**cobalt%nswitch_hp / &
+         !           (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         ! tot_prey_hp = hp_pa_vec(7)*prey_vec(7) + hp_pa_vec(8)*prey_vec(8)
+         ! alt_var_1 = cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
+         !                     hp_pa_vec(7)*prey_vec(7)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+         !                     (cobalt%ki_hp+tot_prey_hp)
+         ! alt_var_2 = cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
+         !                     hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+         !                     (cobalt%ki_hp+tot_prey_hp)
       !==============================================================================================================
 
        else ! Former fish predation on zooplankton from COBALT: 
