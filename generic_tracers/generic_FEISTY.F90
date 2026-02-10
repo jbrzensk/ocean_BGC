@@ -17,7 +17,9 @@
 
 module generic_FEISTY
 
-    use field_manager_mod,  only: fm_string_len, fm_path_name_len! OLD FMS, fm_field_name_len
+    use field_manager_mod,  only: fm_string_len, fm_path_name_len !, fm_field_name_len
+    use mpp_mod,            only: mpp_clock_id, mpp_clock_begin, mpp_clock_end
+    use mpp_mod,            only: CLOCK_COMPONENT, CLOCK_SUBCOMPONENT, CLOCK_MODULE
     use mpp_mod,            only: input_nml_file, mpp_error, stdlog, NOTE, WARNING, FATAL, stdout, mpp_chksum
     use time_manager_mod,   only: time_type, day_of_year
     use g_tracer_utils,     only: g_tracer_type, g_tracer_start_param_list, g_tracer_end_param_list
@@ -25,7 +27,7 @@ module generic_FEISTY
     use g_tracer_utils,     only: g_tracer_set_values, g_tracer_get_pointer
     use g_tracer_utils,     only: g_tracer_get_common, g_tracer_get_values
     use g_tracer_utils,     only: register_diag_field=>g_register_diag_field
-    use g_tracer_utils,     only: g_send_data
+    use g_tracer_utils,     only: g_send_data, g_tracer_print_info
     use g_tracer_utils,     only: g_diag_type, g_diag_field_add
     use fms_mod,            only: check_nml_error
 
@@ -72,6 +74,16 @@ character(len=15), save :: as_param_feisty = 'generic_FEISTY'
 namelist /generic_FEISTY_nml/ do_print_FEISTY_diagnostic, FunctRspons_typeIII, cutoff, & 
                               a_enc, k_fct_tp, k50
 
+integer :: id_clock_feisty_calculations
+integer :: id_clock_feisty_convert
+integer :: id_clock_feisty_temp
+integer :: id_clock_feisty_feed
+integer :: id_clock_feisty_avenergy
+integer :: id_clock_feisty_mortality
+integer :: id_clock_feisty_fluxsizeclass
+integer :: id_clock_feisty_fluxbottom
+integer :: id_clock_feisty_send_diagnostics
+integer :: id_clock_feisty_debug_diagnostics
 
 !#########################################################################################!  
 !                        Definition of the types used for FEISTY
@@ -438,6 +450,17 @@ subroutine generic_FEISTY_init(tracer_list)
 
     !Allocate all the private work arrays used by this module.
     call user_allocate_arrays_FEISTY
+
+    id_clock_feisty_calculations = mpp_clock_id('(FEISTY: fish calcs)' ,grain=CLOCK_MODULE)
+    id_clock_feisty_convert = mpp_clock_id('(FEISTY: convert fm COBALT)' ,grain=CLOCK_MODULE)
+    id_clock_feisty_temp = mpp_clock_id('(FEISTY: temperature)' ,grain=CLOCK_MODULE)
+    id_clock_feisty_feed = mpp_clock_id('(FEISTY: feeding)' ,grain=CLOCK_MODULE)
+    id_clock_feisty_avenergy = mpp_clock_id('(FEISTY: av. energy)' ,grain=CLOCK_MODULE)
+    id_clock_feisty_mortality = mpp_clock_id('(FEISTY: mortality)' ,grain=CLOCK_MODULE)
+    id_clock_feisty_fluxsizeclass = mpp_clock_id('(FEISTY: flux sz class)' ,grain=CLOCK_MODULE)
+    id_clock_feisty_fluxbottom = mpp_clock_id('(FEISTY: flux bottom)' ,grain=CLOCK_MODULE)
+    id_clock_feisty_send_diagnostics = mpp_clock_id('(FEISTY: send diagnostics)',grain=CLOCK_MODULE)
+    id_clock_feisty_debug_diagnostics = mpp_clock_id('(FEISTY: disp debug diagnostics)',grain=CLOCK_MODULE)
 
     ! To check : 
     ! -------------------------------------------------------------------------------
@@ -1731,6 +1754,9 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
 
     stdoutunit=stdout(); stdlogunit=stdlog()
     
+    call mpp_clock_begin(id_clock_feisty_calculations)
+
+    call mpp_clock_begin(id_clock_feisty_convert)
     ! Affect value for each tracer: 
     fish(SF)%B = FEISTY%Sf_B(i,j,k)
     fish(SP)%B = FEISTY%Sp_B(i,j,k)
@@ -1767,6 +1793,8 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
 	! Update fish time step based on actual cobalt time step (dt) from seconds to day
 	Delta_t = dt/FEISTY%d2s
 
+    call mpp_clock_end(id_clock_feisty_convert)
+
     !:====================================================================== 
     ! Calcul effect of temperature on physiological rates 
     ! Temp      : Temperature in layer           [°C]
@@ -1777,6 +1805,8 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
     ! cmax      : mass-specific maximum consumption          [d-1]
     ! V         : mass-specific Encounter rate               [m3 g−1 d−1]
     !:====================================================================== 
+    call mpp_clock_begin(id_clock_feisty_temp)
+
     T_e = exp(FEISTY%ke * (Temp-10.0))      ! for encounter rate and Cmax
     T_met = exp(FEISTY%kmet * (Temp-10.0))  ! for metabolism
 
@@ -1788,6 +1818,7 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
         fish(m)%cmax = fish(m)%cmax_w * fish(m)%Tcorr_e             ! update cmax with temp effect
         fish(m)%met(i,j,k) = fish(m)%met_w * fish(m)%Tcorr_met      ! Temperature corrected metabolism
     end do 
+    call mpp_clock_end(id_clock_feisty_temp)
 
     !:======================================================================
     ! Calculate the consumption for each group on zooplankton and fish 
@@ -1799,6 +1830,7 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
     ! cons_    : consumption for a specific group           [d-1]
     ! cons     : total consumption                          [d-1]
     !:======================================================================
+    call mpp_clock_begin(id_clock_feisty_feed)
 
     if (FunctRspons_typeIII) then 
     ! If we use a functional type III response then we have to calculate the total resource encountered 
@@ -2011,12 +2043,15 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
 
     end if  
 
+    call mpp_clock_end(id_clock_feisty_feed)
 
     !:======================================================================
     ! Calculate fish available anergy (E_a),
     ! IF assimilated biomass lower than metabolic cost (i.e. E_a lt 0.0) 
     ! THEN consumption for each prey = 0.0  
     !:======================================================================
+    call mpp_clock_begin(id_clock_feisty_avenergy)
+
     do m = 1, FEISTY%nFishGroup
         fish(m)%E_A(i,j,k) = FEISTY%alpha * fish(m)%cons_tot(i,j,k) - fish(m)%met(i,j,k)     ! Calculation of available energy
 
@@ -2049,6 +2084,8 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
 
     end do 
     
+    call mpp_clock_end(id_clock_feisty_avenergy)
+
     !:======================================================================
     ! Calculate the mortality for fish functional group 
     ! Fishing mortality is assumed constant and nul
@@ -2056,6 +2093,8 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
     ! mu_f : Fishing mortality ( = 0) [d-1]
     ! mu_a : Natural mortality        [d-1]
     !:======================================================================
+
+    call mpp_clock_begin(id_clock_feisty_mortality)
 
     ! Fraction of zooplankton biomass consumed:----------------------------------------
     ! Calcul total consumption for each Zooplankton group:
@@ -2105,10 +2144,13 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
         fish(m)%prod(i,j,k) = max(fish(m)%E_A(i,j,k) * fish(m)%B, FEISTY%zero)               ! Productivity (E_a * Biomass) if E_a < 0 prod = 0 
     end do
 
+    call mpp_clock_end(id_clock_feisty_mortality)
 
     !:======================================================================
     ! calcul the flux of biomass out of a size class for each fish group  
     !:======================================================================
+    call mpp_clock_begin(id_clock_feisty_fluxsizeclass)
+
     fish(SF)%Fout(i,j,k) = ((FEISTY%kappa_l * fish(SF)%E_A(i,j,k)) - fish(SF)%mu ) /&
         (1 - (FEISTY%Z_s ** (1 - (fish(SF)%mu / (FEISTY%kappa_l * fish(SF)%E_A(i,j,k)+ FEISTY%eps)))) + FEISTY%eps)
     fish(SP)%Fout(i,j,k) = ((FEISTY%kappa_l * fish(SP)%E_A(i,j,k)) - fish(SP)%mu ) /&
@@ -2177,6 +2219,8 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
         fish(LD)%dBdt_fish(i,j,k) =  0.0
     end if 
 
+    call mpp_clock_end(id_clock_feisty_fluxsizeclass)
+
     !:======================================================================
     ! Calcul the Benthic biomass from detritus flux to benthic 
     ! Classic logistic growth rate
@@ -2188,16 +2232,22 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
     ! CC = 80            : Carring Capacity for benthic chemostat
     ! FEISTY%BE          : former benthic biomass
     !:======================================================================
+    call mpp_clock_begin(id_clock_feisty_fluxbottom)
+
     ! Detritus is set to zero therefore this only produces nul benthic resource 
     if (k .lt. nk) then 
         ! Benthic not at the last bottom layer (nk)
         pred_BE = fish(MD)%cons_BE(i,j,k) * FEISTY%Md_B(i,j,k) + fish(LD)%cons_BE(i,j,k) * FEISTY%Ld_B(i,j,k)
         r_BE = FEISTY%Bent_eff * FEISTY%det / (FEISTY%BE + FEISTY%eps)
         FEISTY%dBdt_BE(i,j,k) = (r_BE * FEISTY%BE * (1 - FEISTY%BE/FEISTY%CC) - pred_BE) 
-    end if     
+    end if         
+    
+    call mpp_clock_end(id_clock_feisty_fluxbottom)
 
+    call mpp_clock_end(id_clock_feisty_calculations)
     ! Print Fish outputs at second time step (tau =2):
     if (do_print_FEISTY_diagnostic .and. k .eq. int(1) ) then 
+        call mpp_clock_begin(id_clock_feisty_debug_diagnostics)
         
         write (outunit,*)  '------------ input for FEISTY ------------'
         write (outunit,*)  'depth =                   ', k
@@ -2377,6 +2427,7 @@ subroutine generic_FEISTY_fish_update_from_source(tracer_list, Temp, prey_vec, &
         end do 
 
         STOP
+        call mpp_clock_end(id_clock_feisty_debug_diagnostics)
 
     end if
 
@@ -2479,6 +2530,7 @@ subroutine generic_FEISTY_send_diagnostic_data(model_time)
     real, dimension(:,:,:), pointer :: grid_tmask
     integer :: isc,iec,jsc,jec,isd,ied,jsd,jed,nk,ntau, m
     logical :: used
+    call mpp_clock_begin(id_clock_feisty_send_diagnostics)
 
     call g_tracer_get_common(isc,iec,jsc,jec,isd,ied,jsd,jed,nk,ntau, grid_tmask=grid_tmask)
     
@@ -2598,6 +2650,8 @@ subroutine generic_FEISTY_send_diagnostic_data(model_time)
         !             model_time, rmask = grid_tmask,&
         !             is_in=isc, js_in=jsc, ks_in=1,ie_in=iec, je_in=jec, ke_in=nk)
     end do
+
+    call mpp_clock_end(id_clock_feisty_send_diagnostics)
 
 end subroutine generic_FEISTY_send_diagnostic_data
 
