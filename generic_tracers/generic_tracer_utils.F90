@@ -1001,6 +1001,7 @@ contains
 
     ! Set default based on global option first (enforce_src_info)
     if (trim(g_tracer%package_name) .eq. 'generic_cobalt' .or. &
+        trim(g_tracer%package_name) .eq. 'generic_feisty' .or. &
         trim(g_tracer%package_name) .eq. 'generic_abiotic' .or. &
         trim(g_tracer%package_name) .eq. 'generic_bling') then
         call g_tracer_add_param('enforce_src_info', g_tracer%requires_src_info, .true.)

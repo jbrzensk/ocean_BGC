@@ -160,6 +160,13 @@ module generic_COBALT
 
   use FMS_co2calc_mod, only : FMS_co2calc, CO2_dope_vector
 
+  ! FEISTY Specific ( BRZENSKI )
+  use generic_FEISTY, only : generic_FEISTY_register, generic_FEISTY_init, generic_FEISTY_register_diag
+  use generic_FEISTY, only : generic_FEISTY_tracer_get_values, generic_FEISTY_tracer_get_pointer
+  use generic_FEISTY, only : generic_FEISTY_update_from_coupler, generic_FEISTY_fish_update_from_source
+  use generic_FEISTY, only : generic_FEISTY_end
+  use generic_FEISTY, only : generic_FEISTY_update_pointer, generic_FEISTY_send_diagnostic_data
+
   implicit none ; private
 
   public do_generic_COBALT
@@ -182,7 +189,9 @@ module generic_COBALT
                                              !! in generic_COBALT_nml.
 
   namelist /generic_COBALT_nml/ co2_calc, do_14c, do_nh3_atm_ocean_exchange, scheme_nitrif, debug, &
-     do_vertfill_pre,imbalance_tolerance,as_param_cobalt
+     do_vertfill_pre,imbalance_tolerance,as_param_cobalt, & 
+     ! FEISTY ( BRZENSKI )
+     do_FEISTY, do_print_FEISTY_diagnostic, nonFmort
 
   !
   ! Array allocations and flux calculations assume that phyto(1) is the
@@ -265,6 +274,13 @@ contains
     !Specify all prognostic and diagnostic tracers of this modules.
     call user_add_tracers(tracer_list)
 
+    ! Add FEISTY tracers ( BRZENSKI ): 
+    if (do_FEISTY) then 
+      print *, '<<< Registering FEISTY in COBALT >>>'
+      print *, '<<<<<<<<<<<<>>>>>>>>>>>>>>'
+      !call generic_FEISTY_register(tracer_list)  
+    end if 
+
   end subroutine generic_COBALT_register
 
   !  <SUBROUTINE NAME="generic_COBALT_init">
@@ -326,6 +342,12 @@ contains
     id_clock_source_sink_loop6 = mpp_clock_id('(Cobalt: source/sink loop 6)',grain=CLOCK_MODULE)
     id_clock_cobalt_send_diagnostics = mpp_clock_id('(Cobalt: send diagnostics)',grain=CLOCK_MODULE)
     id_clock_cobalt_calc_diagnostics = mpp_clock_id('(Cobalt: calculate diagnostics)',grain=CLOCK_MODULE)
+
+    ! Initialiser FEISTY: Add parameters and allocate arrays! ( BRZENSKI )
+    if (do_FEISTY) then
+      print *, '<<< Initializing FEISTY from COBALT >>>'
+      !call generic_FEISTY_init(tracer_list)
+    end if 
 
   end subroutine generic_COBALT_init
 
@@ -3181,6 +3203,9 @@ contains
     type(g_tracer_type), pointer :: g_tracer,g_tracer_next
     real :: KD_SMOOTH = 1.0E-05
 
+    ! For FEISTY ( BRZENSKI )
+    real(8) :: alt_var_1, alt_var_2, alt_var_3, alt_var_4, alt_var_5, alt_var_6, alt_var_7, alt_var_8, alt_var_9, alt_var_10
+
     if(do_vertfill_pre) then
       g_tracer => tracer_list
       do
@@ -4428,6 +4453,70 @@ contains
        ! The higher-predator ingestion calculations mirror those used for zooplankton.  Switching occurs between
        ! medium and large zooplankton assuming that forage fish have unique adaptations for these two size classes
        !
+       !==============================================================================================================
+       !  09/05/2024: Remy DENECHERE <rdenechere@ucsd.edu> COBALT output for offline FEISTY run   
+       !  01/05/2025: ( BRZENSKI )    
+       if (do_FEISTY) then
+         ! Predation from FEISTY calculation: 
+         ! prey_vec remain unchanged from FEISTY 
+         ! hp_ingest_vec(7:8) is calculated partly from FEISTY  (zoo(m)%hp_ingest(i,j,k))
+         ! hp_ipa_vec is the preference (not used inside FEISTY)
+
+          call generic_FEISTY_fish_update_from_source(tracer_list, Temp(i,j,k), prey_vec, hp_ingest_vec, &
+                                                      i, j, k, nk, NUM_PREY, dt, tau, cobalt%zt(i, j, 1:nk), dzt(i, j, 1:nk))
+         
+         food1 = hp_ipa_vec(7)*prey_vec(7)
+         food2 = hp_ipa_vec(8)*prey_vec(8)
+         
+         ! Original vertical code
+         ! COBALT-fish predation: (with 0.1* cobalt%imax_hp to keep some non-fish mortality on zooplankton) 
+         sw_fac_denom = food1**cobalt%nswitch_hp+food2**cobalt%nswitch_hp
+         hp_pa_vec(7) = hp_ipa_vec(7)*(food1**cobalt%nswitch_hp / &
+                  (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         hp_pa_vec(8) = hp_ipa_vec(8)*(food2**cobalt%nswitch_hp / &
+                  (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         tot_prey_hp = hp_pa_vec(7)*prey_vec(7) + hp_pa_vec(8)*prey_vec(8)
+         hp_ingest_vec(7) = hp_ingest_vec(7) + cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)* nonFmort *cobalt%imax_hp* &
+                           hp_pa_vec(7)*prey_vec(7)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+                           (cobalt%ki_hp+tot_prey_hp)
+         hp_ingest_vec(8) = hp_ingest_vec(8) + cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)* nonFmort *cobalt%imax_hp* &
+                           hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+                           (cobalt%ki_hp+tot_prey_hp)
+                           
+         ! Code from Remy's newest push
+         ! COBALT-fish predation: (with 0.1* cobalt%imax_hp to keep some non-fish mortality on zooplankton) 
+         ! sw_fac_denom = food1**cobalt%nswitch_hp+food2**cobalt%nswitch_hp
+
+         ! hp_pa_vec(7) = hp_ipa_vec(7)*(food1**cobalt%nswitch_hp / &
+         !           (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         ! hp_pa_vec(8) = hp_ipa_vec(8)*(food2**cobalt%nswitch_hp / &
+         !           (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         ! tot_prey_hp = hp_pa_vec(7)*prey_vec(7) + hp_pa_vec(8)*prey_vec(8)
+
+         ! hp_ingest_vec(7) = cobalt%hp_ingest_nmdz(i,j,k) + nonFmort * cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
+         !                     hp_pa_vec(7)*prey_vec(7)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+         !                     (cobalt%ki_hp+tot_prey_hp)
+         ! hp_ingest_vec(8) = cobalt%hp_ingest_nlgz(i,j,k) + nonFmort * cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
+         !                     hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+         !                     (cobalt%ki_hp+tot_prey_hp)
+
+         ! food1 = hp_ipa_vec(7)*prey_vec(7)
+         ! food2 = hp_ipa_vec(8)*prey_vec(8)
+         ! sw_fac_denom = food1**cobalt%nswitch_hp+food2**cobalt%nswitch_hp
+         ! hp_pa_vec(7) = hp_ipa_vec(7)*(food1**cobalt%nswitch_hp / &
+         !           (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         ! hp_pa_vec(8) = hp_ipa_vec(8)*(food2**cobalt%nswitch_hp / &
+         !           (sw_fac_denom+epsln) )**(1.0/cobalt%mswitch_hp)
+         ! tot_prey_hp = hp_pa_vec(7)*prey_vec(7) + hp_pa_vec(8)*prey_vec(8)
+         ! alt_var_1 = cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
+         !                     hp_pa_vec(7)*prey_vec(7)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+         !                     (cobalt%ki_hp+tot_prey_hp)
+         ! alt_var_2 = cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
+         !                     hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
+         !                     (cobalt%ki_hp+tot_prey_hp)
+      !==============================================================================================================
+
+       else ! Former fish predation on zooplankton from COBALT: 
        food1 = hp_ipa_vec(7)*prey_vec(7)
        food2 = hp_ipa_vec(8)*prey_vec(8)
        ! calculate realized prey availability from innate availability and relative abundance of alternative prey
@@ -4454,6 +4543,9 @@ contains
        hp_ingest_vec(8) = cobalt%hp_temp_lim(i,j,k)*cobalt%hp_o2lim(i,j,k)*cobalt%imax_hp* &
                           hp_pa_vec(8)*prey_vec(8)*tot_prey_hp**(cobalt%coef_hp-1.0)/ &
                             (cobalt%ki_hp+tot_prey_hp)
+       endif
+
+       ! Hight trophic level ingestion: 
        cobalt%hp_jingest_n(i,j,k) = hp_ingest_vec(7) + hp_ingest_vec(8)
        cobalt%hp_jingest_p(i,j,k) = hp_ingest_vec(7)*prey_p2n_vec(7) + &
                                     hp_ingest_vec(8)*prey_p2n_vec(8)
@@ -5291,6 +5383,23 @@ contains
              ! The thickness of the bottom boundary layer (cobalt%bottom_thickness) impacts this upper bound.
              ! Efforts are underway to implement a more dynamic bottom boundary layer scheme.
              !
+            
+             ! FEISTY ( BRZENSKI )
+             ! FEISTY--no-vertical: -------------------------------------------------------------------------
+             ! Rémy Denéchère 
+             ! -----------------------------------------------------------------------------------------------
+             ! cobalt%Pop_btm(i,j): detritus usable for benthic comunities: 
+            !  cobalt%Pop_btm(i,j) =    cobalt%fntot_btm(i,j) - cobalt%fn_burial(i,j) - &
+            !                                cobalt%fno3denit_sed(i,j)/cobalt%n_2_n_denit
+
+            !  if (do_FEISTY) then 
+            !  call generic_FEISTY_fish_update_from_source(tracer_list, i, j, nk, NUM_PREY, &
+            !                                        Temp(i,j,1:nk), cobalt%Pop_btm(i,j),&
+            !                                        dt, cobalt%zt(i, j, 1:nk), dzt(i,j, 1:nk),&
+            !                                        zoo(2)%f_n(i,j,1:nk), zoo(3)%f_n(i,j,1:nk),&
+            !                                        cobalt%hp_ingest_nmdz(i,j,1:nk), cobalt%hp_ingest_nlgz(i,j,1:nk))                                             
+            !  end if
+
              if (cobalt%btm_o2(i,j) .gt. cobalt%o2_min) then  !{
                 cobalt%fnoxic_sed(i,j) = max(0.0, min(cobalt%btm_o2(i,j)*cobalt%bottom_thickness* &
                                          cobalt%Rho_0*r_dt*(1.0/cobalt%o2_2_nh4), &
@@ -7002,6 +7111,34 @@ contains
     call cobalt_send_diagnostics(tracer_list,model_time,grid_tmask,Temp,Salt,rho_dzt,dzt, &
          ilb,jlb,tau,phyto,zoo,bact,cobalt)
 
+    !==============================================================================================================
+    !  01/05/2025: ( BRZENSKI ) Remy DENECHERE <rdenechere@ucsd.edu> COBALT output for offline FEISTY run   
+    ! Send Fish diagnostic data the old way
+   ! print *, 'Sending Fish diagnostic data the old way'
+   !  if (cobalt%id_Pop_btm .gt. 0)          &
+   !       used = g_send_data(cobalt%id_Pop_btm, cobalt%Pop_btm,           &
+   !       model_time, rmask = grid_tmask(:,:,1),&
+   !       is_in=isc, js_in=jsc, ie_in=iec, je_in=jec)
+
+    ! zoo(2) and zoo(3) are sent regardless if offline ( see 6 lines above ) 
+    if (do_FEISTY) then 
+
+      ! Needs to be changed to print this out. OG Cobalt never changes
+      ! id_f_n from init value of -1 !! ( BRZENSKI )
+      ! if (zoo(2)%id_f_n .gt. 0)     &
+      !    used = g_send_data(zoo(2)%id_f_n, zoo(2)%f_n,         &
+      !    model_time, rmask = grid_tmask, &
+      !    is_in=isc, js_in=jsc, ks_in=1,ie_in=iec, je_in=jec, ke_in=nk)
+
+      ! if(zoo(3)%id_f_n .gt. 0)     &
+      !    used = g_send_data(zoo(3)%id_f_n, zoo(3)%f_n,         &
+      !    model_time, rmask = grid_tmask, &
+      !    is_in=isc, js_in=jsc, ks_in=1,ie_in=iec, je_in=jec, ke_in=nk)
+      ! Fish tracers and diagnostics 
+      ! FEISTY tracers: 
+      call generic_FEISTY_send_diagnostic_data(model_time)
+
+   end if 
 !==============================================================================================================
 
     call mpp_clock_end(id_clock_cobalt_send_diagnostics)
